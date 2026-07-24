@@ -20,7 +20,8 @@ def get_creator_boost(lookup: str) -> float:
         lookup: Token symbol OR creator wallet ID
 
     Returns:
-        float: Creator reputation score between 0.0 and 1.0, or 0.0 if not found
+        float: Creator reputation score (0.0 to ~1.0+), or 0.0 if not found.
+               Higher values indicate better creator reputation.
     """
     try:
         registry_path = Path(__file__).resolve().parent.parent.parent / "data" / "creator_registry.json"
@@ -38,8 +39,9 @@ def get_creator_boost(lookup: str) -> float:
         # Fast path: direct creator_id lookup (wallet address passed from trading_decision/orchestrator)
         profile = registry.get(lookup)
         if profile and isinstance(profile, dict):
-            boost = profile.get("reputation_score") or profile.get("score") or 0.0
-            return min(1.0, max(0.0, boost))
+            # Return raw reputation_score without capping at 1.0
+            # This allows the boost formula to use the raw score as a positive signal
+            return profile.get("reputation_score") or profile.get("score") or 0.0
 
         # Fallback: search by token symbol in creator histories
         for creator_id, p in registry.items():
@@ -47,8 +49,7 @@ def get_creator_boost(lookup: str) -> float:
                 continue
             for token_entry in p.get("token_history", []):
                 if token_entry.get("token") == lookup:
-                    boost = p.get("reputation_score") or p.get("score") or 0.0
-                    return min(1.0, max(0.0, boost))
+                    return p.get("reputation_score") or p.get("score") or 0.0
 
         return 0.0
     except Exception as e:

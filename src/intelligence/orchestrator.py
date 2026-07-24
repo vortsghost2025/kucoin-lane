@@ -1124,17 +1124,19 @@ class IntelligenceOrchestrator(BaseAgent):
                             creator_boost = get_creator_boost(creator)
                             if creator_boost >= self.creator_boost_threshold and isinstance(pair_analysis_from_market, dict):
                                 current_strength = pair_analysis_from_market.get("signal_strength", 0.0)
-                                if current_strength > 0:
-                                    boosted = min(1.0, current_strength * creator_boost)
-                                    pair_analysis_from_market["signal_strength"] = boosted
-                                    pair_analysis_from_market["creator_boost"] = creator_boost
-                                    pair_analysis_from_market["creator_id_used"] = creator
-                            self.logger.info(
-                                f"[CREATOR] {pair} signal_strength boosted by creator intel: "
-                                f"{current_strength:.3f} → {boosted:.3f} "
-                                f"(boost={creator_boost:.2f}, creator={str(creator)[:12]}…)"
-                            )
-                            self._creator_boosts_this_cycle += 1
+                                # Apply creator boost additively (like intelligence boost) so it works even when signal_strength is 0
+                                # Use a weight factor to control the boost magnitude
+                                CREATOR_BOOST_WEIGHT = 0.3
+                                boosted = min(1.0, current_strength + (creator_boost - 1.0) * CREATOR_BOOST_WEIGHT)
+                                pair_analysis_from_market["signal_strength"] = boosted
+                                pair_analysis_from_market["creator_boost"] = creator_boost
+                                pair_analysis_from_market["creator_id_used"] = creator
+                                self.logger.info(
+                                    f"[CREATOR] {pair} signal_strength boosted by creator intel: "
+                                    f"{current_strength:.3f} → {boosted:.3f} "
+                                    f"(boost={creator_boost:.2f}, creator={str(creator)[:12]}…)"
+                                )
+                                self._creator_boosts_this_cycle += 1
                         except Exception as e:
                             self.logger.debug(f"[CREATOR] boost failed for {pair}: {e}")
 

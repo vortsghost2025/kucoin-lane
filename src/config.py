@@ -277,8 +277,10 @@ MONITOR_CONFIG = {
 
 REGIME_GUARD_MODE = os.getenv("REGIME_GUARD_MODE", "v1_soft_halt")
 
-# Creator boost threshold (default 0.8, can be overridden via env)
-CREATOR_BOOST_THRESHOLD = float(os.getenv("CREATOR_BOOST_THRESHOLD", "0.8"))
+# Creator boost threshold (default 0.4, can be overridden via env)
+# Lowered from 0.8 to 0.4 to allow more creators to provide boost
+# 0.4 = "established" tier in creator_intel.py
+CREATOR_BOOST_THRESHOLD = float(os.getenv("CREATOR_BOOST_THRESHOLD", "0.4"))
 
 
 TELEGRAM_CONFIG = {

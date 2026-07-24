@@ -26,6 +26,13 @@ Usage:
     python3 scripts/research/run_short_leverage_sweep.py --fee-modes futures_taker,futures_maker
 """
 from __future__ import annotations
+import sys
+from pathlib import Path
+# Ensure repo root is on sys.path for local imports (src.data.kucoin_futures_client)
+_repo_root = Path(__file__).resolve().parent.parent.parent
+if str(_repo_root) not in sys.path:
+    sys.path.insert(0, str(_repo_root))
+
 import argparse
 import csv
 import json
@@ -36,6 +43,9 @@ from dataclasses import dataclass, asdict
 from itertools import product
 from pathlib import Path
 from typing import Dict, List, Tuple
+# Local import for live funding data. This module uses only public KuCoin Futures
+# endpoints and does not require API keys.
+from src.data.kucoin_futures_client import fetch_current_funding_rate
 
 import numpy as np
 
@@ -539,6 +549,7 @@ def simulate_short_leverage(
     maint_margin_rate=0.004,   # KuCoin tier 1: 0.4%
     funding_rate_daily=0.0003, # avg 0.03%/day
     regime_short_mode="bear_only",
+    slippage_bps=0.0,
 ) -> Tuple[List[float], List[float], List[bool], float, dict]:
     """
     Simulate with regime-aware short positions and leverage.
@@ -672,7 +683,8 @@ def simulate_short_leverage(
                 else:  # short
                     gross_ret = (entry_price - exit_price) / entry_price
 
-                net_ret = gross_ret - 2 * fee_pct
+                slippage = slippage_bps / 10000
+                net_ret = gross_ret - 2 * fee_pct - 2 * slippage
 
                 # For liquidation, cap loss at margin (can't lose more than margin)
                 if exit_reason == "liquidation":
@@ -769,7 +781,8 @@ def simulate_short_leverage(
             gross_ret = (close[-1] - entry_price) / entry_price
         else:
             gross_ret = (entry_price - close[-1]) / entry_price
-        net_ret = gross_ret - 2 * fee_pct
+        slippage = slippage_bps / 10000
+        net_ret = gross_ret - 2 * fee_pct - 2 * slippage
         pnl = qty * entry_price * net_ret
         equity += pnl
         trade_returns.append(net_ret * 100.0 * leverage)
@@ -858,6 +871,17 @@ def run(args):
 
     for fee_mode_name in fee_modes:
         fee_pct = FEE_MODES[fee_mode_name]
+
+        # Resolve funding rate
+        if args.funding_mode == "flat":
+            funding_rate_daily = 0.0003
+        else:
+            fr = fetch_current_funding_rate("XBTUSDTM")
+            if fr and isinstance(fr.get("value"), (int, float)):
+                funding_rate_daily = fr["value"] * 3  # per 8h to daily
+            else:
+                funding_rate_daily = 0.0003
+
         for lev in leverages:
             for allow_short in short_modes:
                 short_label = "SHORT" if allow_short else "LONG_ONLY"
@@ -889,8 +913,9 @@ def run(args):
                             allow_short=allow_short,
                             leverage=lev,
                             maint_margin_rate=0.004,
-                            funding_rate_daily=0.0003,
+                            funding_rate_daily=funding_rate_daily,
                             regime_short_mode="bear_only",
+                            slippage_bps=args.slippage_bps,
                         )
 
                         n_trades = len(rets); n_wins = sum(wins)
@@ -953,7 +978,8 @@ def run(args):
     print(f"\nDone. {len(results):,} combos in {elapsed:.1f}s ({len(results)/elapsed:.0f}/s)")
 
     # Save JSON
-    out_json = Path("docs/research/short_leverage_sweep_1d.json")
+    tag = Path(args.data).stem.replace("btc_usdt_", "")
+    out_json = Path(f"docs/research/short_leverage_sweep_{tag}.json")
     out_json.parent.mkdir(parents=True, exist_ok=True)
     def _scrub(v):
         if isinstance(v, np.generic): v = v.item()
@@ -981,12 +1007,13 @@ def run(args):
 # Report generation
 # =========================================================================== #
 def generate_report(results, days, args):
-    out_md = Path("docs/research/SHORT_LEVERAGE_SWEEP_1D.md")
+    tag = Path(args.data).stem.replace("btc_usdt_", "")
+    out_md = Path(f"docs/research/SHORT_LEVERAGE_SWEEP_{tag.upper()}.md")
     min_trades = 8
     qualified = [r for r in results if r.trades >= min_trades]
 
     lines = []
-    lines.append("# Short + Leverage Mega Sweep — 5-Year BTC/USDT Daily")
+    lines.append(f"# Short + Leverage Mega Sweep — 5-Year BTC/USDT {tag}")
     lines.append("")
     lines.append(f"- **Data**: `{args.data}` ({days:.1f} days, ~5 years)")
     lines.append(f"- **Start equity**: ${args.start_equity:.2f}")
@@ -1158,7 +1185,7 @@ def generate_report(results, days, args):
     lines.append(f"_Fee modes: {args.fee_modes}_")
     lines.append("_KuCoin USDT-M futures: 0.02% maker / 0.06% taker, 0.4% maint margin, avg 0.03%/day funding._")
     lines.append("_Regime: BULL (close > EMA200 + slope > 0), BEAR (close < EMA200 + slope < 0), RANGE (else)._")
-    lines.append("_IMPORTANT: This uses REAL KuCoin 5-year OHLCV data on DAILY timeframe._")
+    lines.append(f"_IMPORTANT: This uses REAL KuCoin 5-year OHLCV data on {tag} timeframe._")
     lines.append("_Short positions are regime-aware: SHORT in BEAR, LONG in BULL/RANGE._")
     lines.append("_Leverage applies to both long and short positions; liquidation checked each bar._")
     lines.append("")
@@ -1176,6 +1203,10 @@ def main():
     ap.add_argument("--leverages", default="1,2,3,5,10,20")
     ap.add_argument("--short-modes", default="False,True")
     ap.add_argument("--fee-modes", default="futures_taker,futures_maker")
+    ap.add_argument("--funding-mode", choices=["flat","live"], default="flat",
+                    help="Funding rate mode: flat uses constant rate; live fetches current KuCoin funding")
+    ap.add_argument("--slippage-bps", type=float, default=0.0,
+                    help="Slippage in basis points per trade (default 0)")
     args = ap.parse_args()
     run(args)
 

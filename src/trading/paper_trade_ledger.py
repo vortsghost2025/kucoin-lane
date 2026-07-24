@@ -30,7 +30,7 @@ import logging
 import os
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -460,6 +460,37 @@ class PaperTradeLedger:
         lines.append("")
         lines.append("=" * 70)
         return "\n".join(lines)
+
+    def compute_equity_curve(self) -> List[Tuple[float, float]]:
+        """Replay closed trades chronologically by exit time.
+
+        Returns list of (unix_timestamp, running_equity) after each trade exit.
+        Initial balance is included as the first entry at timestamp 0.
+        """
+        closed = self.get_closed_trades()
+        closed_sorted = sorted(
+            closed, key=lambda t: t.get("entry_timestamp", 0)
+        )
+        curve = [(0.0, self.initial_balance)]
+        equity = self.initial_balance
+        for t in closed_sorted:
+            equity += t.get("net_pnl_usd", 0.0)
+            ts = t.get("entry_timestamp", curve[-1][0]) + 1
+            curve.append((ts, equity))
+        return curve
+
+    def export_equity_csv(self, filepath: str) -> str:
+        """Write equity curve CSV. Returns the path written."""
+        import csv
+
+        curve = self.compute_equity_curve()
+        with open(filepath, "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["timestamp", "datetime_utc", "equity"])
+            for ts, eq in curve:
+                dt = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if ts > 0 else "INIT"
+                w.writerow([int(ts) if ts > 0 else 0, dt, round(eq, 2)])
+        return filepath
 
     def _find_trade(self, trade_id: int) -> Optional[Dict]:
         """Find a trade by ID."""
